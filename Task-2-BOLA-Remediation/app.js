@@ -1,4 +1,6 @@
 const express = require('express');
+const { requireAuth } = require('./middleware/auth');
+
 const app = express();
 app.use(express.json());
 
@@ -22,16 +24,29 @@ const applications = [
   }
 ];
 
-// VULNERABLE ENDPOINT: Blind single-parameter lookup (No Auth, No Ownership Check)
-app.get('/api/v1/applications/:appId', (req, res) => {
+// HARDENED ENDPOINT: Enforces JWT Auth + Object-Level Ownership Check
+app.get('/api/v1/applications/:appId', requireAuth, (req, res) => {
   const { appId } = req.params;
-  const record = applications.find((item) => item.appId === appId);
+  const sessionEmail = req.user.email;
 
+  // Scoped query: filters by BOTH resource ID and authenticated owner's email
+  const record = applications.find(
+    (item) => item.appId === appId && item.ownerEmail === sessionEmail
+  );
+
+  // Fail gracefully with 403 without leaking whether the ID exists in DB
   if (!record) {
-    return res.status(404).json({ error: "Application not found" });
+    return res.status(403).json({
+      error: "Forbidden: You do not have permission to access this resource"
+    });
   }
 
   return res.status(200).json({ status: "success", data: record });
+});
+
+// Generic error handler so stack traces / DB details never leak
+app.use((err, req, res, next) => {
+  return res.status(500).json({ error: "Internal Server Error" });
 });
 
 module.exports = { app, applications };
